@@ -18,6 +18,17 @@ def _digest(content: bytes | None) -> str | None:
     return hashlib.sha256(content).hexdigest() if content is not None else None
 
 
+def _matches_last_cado_write(task_id: str, relative: str, current: bytes | None) -> bool:
+    for change in reversed(list_changes(task_id)):
+        if change['status'] != 'applied':
+            continue
+        full = get_change(change['id'])
+        for item in full['files']:
+            if item['path'] == relative:
+                return current == item['content'].encode('utf-8')
+    return False
+
+
 def propose_changes(task_id: str, project_id: str, changes: list[dict]) -> dict:
     if not changes or len(changes) > 5:
         raise ValueError('Provide 1–5 files per proposal')
@@ -32,9 +43,10 @@ def propose_changes(task_id: str, project_id: str, changes: list[dict]) -> dict:
         path = safe_path(root, relative)
         if path.is_dir():
             raise ValueError('Cannot replace a directory')
-        if path.exists() and _git(root, 'status', '--porcelain', '--', relative).strip():
-            raise ValueError(f'{relative} has pre-existing changes; refusing to overwrite it')
         before = path.read_bytes() if path.exists() else None
+        if path.exists() and _git(root, 'status', '--porcelain', '--', relative).strip():
+            if not _matches_last_cado_write(task_id, relative, before):
+                raise ValueError(f'{relative} has pre-existing changes; refusing to overwrite it')
         if before is not None and len(before) > 100_000:
             raise ValueError('Existing file exceeds size limit')
         try:

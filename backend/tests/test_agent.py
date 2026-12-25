@@ -242,6 +242,8 @@ def test_git_branch_stage_and_commit_only_cado_files(environment):
     assert coding.create_branch(project_id, 'cado/feature')['branch'] == 'cado/feature'
     proposal = coding.propose_changes(task['id'], project_id, [{'path': 'app.py', 'content': 'x = 2\n'}])
     assert coding.apply_change(proposal['id'])['verified']
+    repair = coding.propose_changes(task['id'], project_id, [{'path': 'app.py', 'content': 'x = 3\n'}])
+    assert coding.apply_change(repair['id'])['verified']
     (project / 'user.txt').write_text('user edit\n')
     staged = coding.stage_changes(task['id'], project_id)
     assert staged['staged_files'] == ['app.py']
@@ -249,7 +251,10 @@ def test_git_branch_stage_and_commit_only_cado_files(environment):
     assert len(committed['commit']) == 40
     assert (project / 'user.txt').read_text() == 'user edit\n'
     assert 'user.txt' in projects.git_status(project_id)['status']
-    assert 'x = 2' in (project / 'app.py').read_text()
+    assert 'x = 3' in (project / 'app.py').read_text()
+    (project / 'app.py').write_text('x = 4  # user edit\n')
+    with pytest.raises(ValueError, match='pre-existing changes'):
+        coding.propose_changes(task['id'], project_id, [{'path': 'app.py', 'content': 'x = 5\n'}])
 
 
 def test_test_runner_timeout(environment):
