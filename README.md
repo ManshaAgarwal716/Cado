@@ -1,166 +1,177 @@
-# Cado
+<div align="center">
+  <img src="docs/assets/cado-icon.png" alt="Cado avocado mascot" width="120" />
+  <h1>Cado</h1>
+  <p><strong>Your little AI companion for serious work.</strong></p>
+  <p>A native macOS assistant that turns goals into reviewed, evidence-backed actions.</p>
+  <p><a href="https://github.com/ManshaAgarwal716/Cado/releases/tag/v0.10.0-alpha.1">Download for macOS</a> · <a href="#run-from-source">Run from source</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+  <p>Apple silicon · macOS 13.5+ · Public alpha · MIT</p>
+</div>
 
-Cado is a friendly avocado-themed personal AI companion. The local app has React chat, reviewed personal memory, and a bounded agent that can use real tools for research and approved coding projects. It remains a local development app; Tauri packaging is still future work.
+![Cado's actual home workspace, showing chat, research, projects, tasks and the avocado mascot](docs/assets/workspace.png)
+
+## What is Cado?
+
+Cado is an open-source, avocado-themed personal AI desktop companion. Give it a goal through the full workspace or floating companion, review the permissions for that goal, and follow its progress, outputs and verification. It connects a native Swift interface, a React frontend and a Python agent backend with persistent local storage. It uses Groq for cloud AI reasoning and local SearXNG for public web research.
+
+## Features
+
+| Capability | What you can do |
+| --- | --- |
+| Chat and voice | Chat with Groq, speak commands, review transcriptions and hear replies. |
+| Project Builder | Authorize a trusted project, review proposed edits, run supported checks and produce evidence. |
+| Project Manager | Inspect code, reproduce a failing test, repair it and rerun the original checks. |
+| Research Agent | Search public sources, retrieve pages and save reports with matched excerpts and explicit uncertainty. |
+| Mac control | Open and focus supported applications, type into editable fields and send reviewed shortcuts, including copy, paste and Escape. |
+| Personal workspace | Manage conversation history, reviewed memories, local documents, reminders and scheduled tasks while the app runs. |
+| Safety and recovery | Use scoped approvals, persisted checkpoints, bounded model budgets, rate-limit recovery and the emergency stop. |
+
+The agent uses application-level permission checks. It can run trusted project code with your macOS user privileges. Only authorize projects and data that you trust and are permitted to share with the configured AI provider.
+
+## Screenshots
+
+<table>
+<tr><td align="center"><img src="docs/assets/companion.png" alt="Floating Cado companion" width="260" /><br/><strong>Floating companion</strong></td><td align="center"><img src="docs/assets/research-complete.png" alt="Completed voice-driven research task" width="260" /><br/><strong>Verified research result</strong></td></tr>
+</table>
+
+![Actual live chat test in Cado](docs/assets/chat.png)
+
+## Download Cado for macOS
+
+**Public alpha v0.10.0-alpha.1** — Apple silicon (ARM64), macOS 13.5 or later.
+
+- [Download Cado for macOS](https://github.com/ManshaAgarwal716/Cado/releases/download/v0.10.0-alpha.1/Cado-0.10.0-alpha.1-macos-arm64.zip)
+- [SHA-256 checksum](https://github.com/ManshaAgarwal716/Cado/releases/download/v0.10.0-alpha.1/Cado-0.10.0-alpha.1-macos-arm64.zip.sha256)
+
+### Install
+
+1. Download the ZIP and checksum from the GitHub release. In Terminal, enter the folder containing both files and verify the download.
+   ```sh
+   shasum -a 256 -c Cado-0.10.0-alpha.1-macos-arm64.zip.sha256
+   ```
+2. Extract the ZIP, then drag `Cado.app` into Applications.
+3. Open Cado and complete or skip the optional profile. Connect your own Groq API key through the secure native prompt in onboarding or Settings → AI & providers.
+4. Enable Accessibility only if you want Mac control. Microphone and speech permissions are requested when you start voice input.
+
+**Signing status:** This is an ad-hoc-signed, unnotarized community alpha. macOS may refuse to open it. Apple documents an optional per-app exception for users who have independently verified the software and choose to accept the risk. See [Installation](INSTALLATION.md#macos-security-warning) and [Apple's security guidance](https://support.apple.com/en-us/102445). The exception may be unavailable on managed Macs. Never disable Gatekeeper or SIP globally. Build from reviewed source if you prefer.
+
+The standalone app bundles its Python backend and frontend. Local web search needs Docker Desktop or a configured SearXNG service. AI requests require a Groq key and internet access. Optional managed browser and project-development capabilities can have additional prerequisites. [Installation guide](INSTALLATION.md) · [Quickstart](QUICKSTART.md) · [Uninstall](UNINSTALL.md)
+
+## Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Desktop | Swift, AppKit, WebKit, Speech and macOS Accessibility/Core Graphics APIs |
+| Frontend | React 19, TypeScript, Vite, Lucide icons, original SVG mascot |
+| Backend | Python 3.13, FastAPI, Pydantic, asyncio |
+| Storage | SQLite, local report and cache files |
+| Model | GroqCloud OpenAI-compatible API; GPT-OSS 120B and configurable Groq fallback |
+| Research & browser | SearXNG, public HTTPS extraction, optional Playwright/Chromium |
+| Tests & packaging | pytest, Vitest, Swift compiler, pinned portable CPython, macOS ZIP |
 
 ## Architecture
 
-```text
-React + TypeScript + Vite (localhost:5173)
-          │ /api/* (Vite development proxy)
-          ▼
-FastAPI (localhost:8000) ──→ OpenAI Responses API (chat and agent decisions)
-          │                 └─→ Brave Search API (configured research tasks)
-          ├─→ SQLite (backend/cado.db): conversations, memory, tasks,
-          │    approvals, activity, sources, projects, documents, code proposals
-          └─→ Cado workspace: generated reports and code backups
+```mermaid
+flowchart LR
+    UI[React workspace and floating companion] -->|Loopback HTTP| API[FastAPI]
+    Native[Swift AppKit shell] --> UI
+    API --> Queue[Persistent agent queue]
+    Queue --> Policy[Scoped approval and tool registry]
+    Queue --> Groq[Groq model]
+    Policy --> Search[SearXNG and public page retrieval]
+    Policy --> Project[Authorized project checks and files]
+    Policy -->|Reviewed native action| Native
+    API --> DB[(SQLite and local workspace)]
+    Queue --> DB
 ```
 
-Keys stay in the Python process. Chat sends up to 20 recent messages and up to 4 relevant approved memories to OpenAI. Agent tasks send their goal, plan, selected approved memory, recent activity, and bounded tool results to OpenAI. Research page text is untrusted input to the model. Conversations, memory, and task records persist in `backend/cado.db`, which is ignored by Git. This is a local single-user app, not a network-hosted service with authentication.
+The Swift application starts the backend and renders the built frontend. The API owns the agent state, scoped tool requests and persistent evidence. Native macOS actions are executed by the app's own authorized process. A local session token protects the desktop loopback API. [Architecture and entry points](docs/ARCHITECTURE.md) · [Security model](SECURITY.md) · [Privacy](PRIVACY.md)
 
-### Main files
+## Run from source
 
-- `backend/app/main.py` — HTTP routes, CORS, and safe API error responses.
-- `backend/app/schemas.py` — request and response validation.
-- `backend/app/ai.py` — Cado's personality and OpenAI Responses API call.
-- `backend/app/config.py` — environment configuration.
-- `backend/app/db.py` — SQLite connection and versioned schema initialization.
-- `backend/app/conversations.py` — conversation queries and updates.
-- `backend/app/memory.py` — memory validation, persistence, ranked retrieval, proposals, and explicit chat commands.
-- `backend/app/memory_routes.py` — memory management API.
-- `backend/app/agent_provider.py` — OpenAI planning and next-action decisions.
-- `backend/app/agent_engine.py` — bounded persisted task execution and completion checks.
-- `backend/app/tasks.py`, `backend/app/agent_routes.py` — task state, approvals, events, and HTTP routes.
-- `backend/app/tool_registry.py` — named tools, input schemas, permissions, and timeouts.
-- `backend/app/research.py` — Brave Search and public HTTPS page extraction.
-- `backend/app/workspace.py` — confined document creation and safe paths.
-- `backend/app/projects.py`, `backend/app/coding.py` — registered project inspection, diffs, guarded application, Git, and tests.
-- `backend/tests/test_api.py` — endpoint tests with a mocked AI response.
-- `backend/tests/test_conversations.py` — persistence and conversation API tests.
-- `frontend/src/App.tsx` — navigation, chat state, quick actions, and loading/error UI.
-- `frontend/src/lib/api.ts` — typed browser API client.
-- `frontend/src/components/MemoryPage.tsx` — saved memory and proposal review interface.
-- `frontend/src/components/TaskCenter.tsx` — Tasks, Research, and Projects workspaces.
-- `frontend/src/components/Mascot.tsx` — original SVG mascot.
-- `frontend/src/styles.css` — responsive visual design.
+### Prerequisites
 
-## Setup
+- Python 3.13 recommended (the distributed app bundles 3.13).
+- Node.js **22.22.2+ within Node 22**, or **24.15+ within Node 24** (Node 24 recommended for the development test dependencies).
+- Git. For the native app, macOS and Apple's command-line developer tools (`xcode-select --install` if missing). For distribution builds, install [uv](https://docs.astral.sh/uv/).
+- A [Groq API key](https://console.groq.com/keys). Free-tier access is subject to provider quotas and terms. Cado itself requires no paid service.
 
-Requires Python 3.11+ and Node.js 20+. From the project root:
-
-```bash
+```sh
+git clone https://github.com/ManshaAgarwal716/Cado.git
+cd Cado
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
-cp backend/.env.example backend/.env
-```
-
-Edit `backend/.env` and set `OPENAI_API_KEY` for chat and agent planning. Set `BRAVE_SEARCH_API_KEY` to use live web research. Both are backend-only. The default model is `gpt-4.1-mini`; change `OPENAI_MODEL` if needed. Never commit `.env`.
-
-Install frontend dependencies:
-
-```bash
+cp -n backend/.env.example backend/.env
 cd frontend
-npm install
+npm ci
+cd ..
 ```
 
-## Run locally
+Edit the ignored `backend/.env` and set `GROQ_API_KEY` to your own key. The sample file contains empty placeholders. The default reasoning model is `openai/gpt-oss-120b`; `GROQ_FALLBACK_MODEL` defaults to `openai/gpt-oss-20b`. Configure your chosen model and usage limits in Settings or the environment. The backend keeps credentials out of the frontend. [Detailed API configuration](docs/GROQ_SETUP.md)
 
-Open two terminal windows. In the first, from the project root:
+### Frontend and backend development
 
-```bash
+In one terminal at the repository root:
+
+```sh
 cd backend
-../.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-In the second:
+In another terminal at the repository root:
 
-```bash
+```sh
 cd frontend
 npm run dev
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173). The backend health check is [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health). Chat requires a valid API key and network access to OpenAI.
+Open `http://127.0.0.1:5173`. Health check: `curl http://127.0.0.1:8000/health`. Keep these services bound to loopback; the development web UI does not provide native Mac controls or native speech.
 
-To test the backend directly:
+### Native macOS development
 
-```bash
-curl -X POST http://127.0.0.1:8000/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"Hello, Cado!"}'
+For a fresh local ad-hoc developer build, use the explicit isolated-build option:
+
+```sh
+CADO_ALLOW_ADHOC=1 ./desktop/build.sh
+open desktop/build/Cado.app
 ```
 
-## Verify
+If you maintain a local signing identity, follow [Mac control and signing](docs/MAC_CONTROL.md) before rebuilding so permissions remain attached to the same identity. The optional managed browser can be installed with `.venv/bin/python -m playwright install chromium`. Start local search via Settings → Integrations or `./search/start.sh` after Docker is available. [Local search guide](docs/LOCAL_SEARCH.md)
 
-```bash
-cd backend
-../.venv/bin/python -m pytest -q
-cd ../frontend
-npm run build
+### Tests and distribution build
+
+```sh
+# Build frontend before the connected backend UI tests.
+(cd frontend && npm run build && npm test)
+(cd backend && ../.venv/bin/python -m pytest -q)
+
+# Apple silicon macOS with uv and Xcode command-line tools.
+./desktop/package_alpha.sh
 ```
 
-The automated API tests mock the model call, so they do not spend API credits. A live chat call needs your key. If the key is missing, the app shows a configuration error rather than inventing a reply. Failed model calls do not create saved conversations.
+The fixture suite runs without a live AI key; live-provider tests are opt-in. The latest full local acceptance recorded 175 backend tests, 34 frontend tests, successful production builds, and real packaged chat, research, coding, voice and keyboard actions. See [standalone live validation](docs/V10_STANDALONE_LIVE_REPORT.md) and [distribution preflight](docs/V10_PUBLIC_RELEASE_PREFLIGHT.md) for evidence and caveats. Package output goes to `desktop/release/`; the build refuses to overwrite an existing archive.
 
-The agent tests mock OpenAI decisions and external search responses. They execute real local tool handlers, write a real report, and run real pytest in a temporary Git project. They do **not** prove that a live model or Brave credentials are available on your machine.
+## Known limitations
 
-## Conversation API
+- This is an experimental alpha for Apple silicon. Independent-device installation testing and Apple notarization are outstanding. Intel Macs and older macOS versions are unsupported by this package.
+- Model reasoning and public research depend on external services, free-tier quotas and connectivity. A task can pause, fail or require review. Exact excerpt matching does not guarantee factual truth.
+- Native automation targets supported applications and their focused windows. Broad arbitrary GUI control, named-window selection and full accessibility of every application have not been established.
+- Voice recognition varies by microphone, language and environment. Review the transcript before dispatching actions.
+- Project checks execute trusted code with the user's privileges. Browser automation and local file changes have documented limits. Cado is not an OS sandbox. Work proceeds while the app/backend is running.
 
-- `GET /conversations?q=...` lists or searches saved conversations.
-- `GET /conversations/{id}` loads the full history.
-- `POST /conversations/messages` starts a conversation and sends its first message.
-- `POST /conversations/{id}/messages` continues it.
-- `PATCH /conversations/{id}` renames it.
-- `DELETE /conversations/{id}` deletes it and its messages. The UI asks for confirmation first.
-
-Set `CADO_DB_PATH` to use a different SQLite file, such as for a test or backup workflow.
-
-## Agent tasks (V3)
-
-Open **Tasks** to enter a goal. Choose general, research, or coding; coding requires a registered project. The backend creates a persisted task and asks OpenAI for a short plan and one action at a time. Tool calls are limited to 12, execution to 3 minutes per run, and consecutive tool failures to 2. Each actual action, result, error, approval request, and final state is recorded in SQLite. A restart pauses interrupted tasks; you can resume them. Pause and cancel are checked between actions. Completion is checked against real artifacts: research requires a retrieved page and saved report; coding changes require applied diffs and a passing test run.
-
-The registry supports calculator, UTC time, workspace listing/reading, document saving, task status/notes, Brave search, public-page retrieval, registered-project inspection/reading/search, Git inspection, code diff proposals, approved application, restricted pytest, and approval-gated branch/stage/commit. The model cannot execute arbitrary Python, SQL, or shell commands. Sensitive tools pause the task and create a persisted approval request. The UI shows the proposed action and code diff before approval. Rejection pauses the task.
-
-API: `POST /tasks`, `GET /tasks`, `GET /tasks/{id}`, `POST /tasks/{id}/pause|resume|cancel`, and `POST /approvals/{id}/decision` with `{"approve":true|false}`.
-
-## Research and documents (V4)
-
-Set a [Brave Search API key](https://api-dashboard.search.brave.com/documentation/services/web-search) in `backend/.env`, then create a task in **Research**. Cado can search Brave, retrieve public HTTPS HTML pages, extract bounded text, collect source metadata and timestamps, and save a Markdown report. Reports include an actual source list; invented URLs in report content are rejected. They live in `backend/workspace/reports` by default. Set `CADO_WORKSPACE` to another absolute directory if desired. The Research view lists tasks, activity, sources, and report previews. `GET /documents` and `GET /documents/{id}` provide document listings and content. The agent does not click pages, submit forms, log in, solve CAPTCHAs, or use full browser automation.
-
-Page retrieval blocks non-HTTPS, local/private/reserved addresses, redirects, and oversized/non-HTML responses. Webpage text is treated as untrusted data. The network boundary is a first version: DNS rebinding and all browser isolation concerns are **not** fully solved. Keep the backend bound to localhost and avoid untrusted deployments.
-
-## Coding projects (V5)
-
-Open **Projects** and explicitly register a folder under `CADO_PROJECTS_ROOT` (default: your Desktop). Cado does not scan other folders automatically. The registered project metadata and a compact inspection summary persist in SQLite. You can remove the registration without deleting files; `DELETE /projects/{id}/summary` clears the stored summary. Inspection excludes `.git`, dependencies, environments, build output, `.env` files, large files, and symlink directories. Common credential literals are redacted before code is sent to the model, and proposals containing detected secrets are rejected. This is a best-effort filter, not a guarantee against every secret format.
-
-For changes, Cado prepares a unified diff for up to 5 files in a Git project. It refuses to overwrite pre-existing dirty target files. It can propose a follow-up fix to a file it just changed only while that file still exactly matches Cado's last applied content; later user edits block it. The task pauses for approval before each application. Application rechecks original file hashes and saves local backups in `backend/workspace/backups`. It never deletes project files. Running tests is a separate approval and only executes `python -m pytest -q` with a filtered environment, timeout, and bounded output. Branch creation, staging applied Cado files, and committing only those files also require separate approvals. Cado never pushes or deploys.
-
-**Execution limit:** pytest runs trusted project code with the local user's filesystem permissions. It is restricted by command, timeout, and environment filtering, but it is **not** an OS sandbox. Register and run tests only in projects you trust. Dependency installation, arbitrary scripts, pushes, deployment, and file deletion are not supported. Cado can attempt a bounded fix after reading a failed test result, but each revised diff needs fresh approval.
-
-Relevant APIs: `POST/GET /projects`, `GET /projects/{id}/inspect`, `DELETE /projects/{id}`, `GET /tasks?kind=coding`, and task detail for diffs and test results.
-
-## Memory
-
-The database schema is versioned. Version 2 adds `memories` (ID, content, category, importance 1–5, source, JSON tags, created and updated timestamps) and `memory_proposals` (the same review fields and a created timestamp). Categories are preference, personal, project, goal, workflow, fact, and summary. A proposal is **not** a saved memory and is never added to model context before approval.
-
-You can add, search, filter, inspect, edit, and delete saved memories from the Memory page. You can edit a proposal before approving it or reject it. Clear all saved memories requires a confirmation in the UI and a specific confirmation value in the API. Pending proposals remain after clearing saved memories so you can review or reject them separately.
-
-In chat, explicit commands such as `Remember that I prefer Python`, `What do you remember about my projects?`, `Update my preference to TypeScript`, and `Forget TypeScript` operate on SQLite directly. Cado confirms only after the database operation succeeds. If an update or forget request matches multiple memories, Cado asks you to choose the exact entry in the Memory page. Clear declarative statements about preferences, projects, goals, or workflows may produce a **pending** suggestion; sensitive statements are excluded from this automatic suggestion rule. Nothing is saved from ordinary conversation without approval.
-
-For other chat requests, the backend ranks approved memories by keyword overlap, category, and importance. It includes at most 4 memories and 700 characters of memory content in the OpenAI request. Unmatched memories and all pending proposals stay local. This is intentionally simple lexical retrieval; paraphrases may be missed. There is no semantic embedding service or silent memory extraction.
-
-Memory API:
-
-- `GET /memories?q=...&category=...` and `GET /memories/{id}` — list, search, and inspect.
-- `POST /memories`, `PUT /memories/{id}`, `DELETE /memories/{id}` — create, edit, and delete.
-- `POST /memories/clear` with `{"confirm":"DELETE ALL MEMORIES"}` — clear saved memories.
-- `GET /memories/proposals`, `POST /memories/proposals/{id}/approve`, `DELETE /memories/proposals/{id}` — review suggestions. Approval accepts edited memory fields.
+Read [Known limitations](KNOWN_LIMITATIONS.md), [Security](SECURITY.md), [Privacy](PRIVACY.md), and [Troubleshooting](TROUBLESHOOTING.md) before using automation for important work.
 
 ## Roadmap
 
-1. **Complete:** local chat, responsive frontend, SQLite conversation history, search, rename, delete, and new chat.
-2. **Complete:** reviewed local memory, explicit chat commands, a Memory page, and bounded lexical retrieval for AI context.
-3. **Complete:** bounded agent loop, typed registry, persisted tasks/events/approvals, and Task Center.
-4. **Complete within stated limits:** Brave research, safe page extraction, cited Markdown reports, and report previews.
-5. **Complete within stated limits:** registered project inspection, diff review, approved file application, restricted pytest, and approval-gated local Git actions.
-6. **Next:** deeper result verification, stronger network and process sandboxing, broader code repair workflows, and more chat controls.
-7. Add Tauri, voice, and scheduled work. Tauri requires Rust and macOS build tools.
+- Broader independent Mac and OS compatibility testing.
+- Improve cross-application focus and window targeting, permission diagnostics and accessibility testing.
+- Improve research relevance, source diversity and recoverable decision handling.
+- Expand opt-in project and productivity integrations with explicit scope and verification.
+- Improve packaging, independent security review, and release support.
 
-For future email, deletion, purchases, and other sensitive actions, Cado must show the exact proposed action and wait for approval before executing it.
+## Contribute
+
+Contributions, bug reports and feedback are welcome. Start with the [contribution guide](CONTRIBUTING.md) and [alpha tester checklist](ALPHA_TESTING_GUIDE.md). Use controlled test data when reporting issues.
+
+## License
+
+Cado is available under the [MIT License](LICENSE). Third-party dependencies retain their respective licenses and notices. See [dependency and distribution licensing](docs/ALPHA_LICENSE_STATUS.md).

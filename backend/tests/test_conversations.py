@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from app.main import app
+from app.model_provider import ProviderError
 
 
 def test_conversation_lifecycle(tmp_path, monkeypatch):
@@ -36,7 +37,7 @@ def test_failed_generation_does_not_create_conversation(tmp_path, monkeypatch):
     monkeypatch.setenv("CADO_DB_PATH", str(tmp_path / "cado.db"))
 
     async def fail(_message, _history, _memories):
-        raise RuntimeError("OPENAI_API_KEY is not configured")
+        raise ProviderError("missing_key", "GROQ_API_KEY is not configured")
 
     monkeypatch.setattr("app.main.generate_reply", fail)
     with TestClient(app) as client:

@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator
 from .db import connection
+from .workspace import redact_secrets
 
 Category = Literal["preference", "personal", "project", "goal", "workflow", "fact", "summary"]
 CATEGORIES = ("preference", "personal", "project", "goal", "workflow", "fact", "summary")
@@ -42,8 +43,15 @@ class MemoryPatch(MemoryInput):
 
 def _decode(row) -> dict:
     item = dict(row)
+    item["content"] = redact_secrets(item["content"])
     item["tags"] = json.loads(item["tags"])
+    item["tags"] = [redact_secrets(tag) for tag in item["tags"]]
     return item
+
+
+def _require_safe_memory(data: MemoryInput) -> None:
+    if any(redact_secrets(value) != value for value in (data.content, *data.tags)):
+        raise ValueError("Credentials must not be stored in ordinary memory.")
 
 
 def list_memories(query: str = "", category: str = "") -> list[dict]:
@@ -58,6 +66,11 @@ def list_memories(query: str = "", category: str = "") -> list[dict]:
     return items[:100]
 
 
+def export_memories() -> list[dict]:
+    with connection() as db:
+        return [_decode(row) for row in db.execute('SELECT * FROM memories ORDER BY updated_at DESC')]
+
+
 def get_memory(memory_id: str) -> dict | None:
     with connection() as db:
         row = db.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
@@ -65,6 +78,7 @@ def get_memory(memory_id: str) -> dict | None:
 
 
 def create_memory(data: MemoryInput, source: str = "manual") -> dict:
+    _require_safe_memory(data)
     identifier = str(uuid4())
     with connection() as db:
         db.execute("INSERT INTO memories(id, content, category, importance, source, tags) VALUES (?, ?, ?, ?, ?, ?)",
@@ -75,6 +89,7 @@ def create_memory(data: MemoryInput, source: str = "manual") -> dict:
 
 
 def update_memory(memory_id: str, data: MemoryPatch) -> dict | None:
+    _require_safe_memory(data)
     with connection() as db:
         changed = db.execute("""UPDATE memories SET content = ?, category = ?, importance = ?, tags = ?,
                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?""",
@@ -100,6 +115,7 @@ def list_proposals() -> list[dict]:
 
 
 def create_proposal(data: MemoryInput, source: str = "conversation") -> dict | None:
+    _require_safe_memory(data)
     # A proposal is deduplicated against existing memories and pending proposals.
     with connection() as db:
         for table in ("memories", "memory_proposals"):
@@ -119,6 +135,7 @@ def approve_proposal(proposal_id: str, edited: MemoryInput | None = None) -> dic
             return None
         proposal = _decode(row)
         data = edited or MemoryInput(**{key: proposal[key] for key in ("content", "category", "importance", "tags")})
+        _require_safe_memory(data)
         identifier = str(uuid4())
         db.execute("INSERT INTO memories(id, content, category, importance, source, tags) VALUES (?, ?, ?, ?, ?, ?)",
                    (identifier, data.content, data.category, data.importance, f"approved:{proposal['source']}", json.dumps(data.tags)))
@@ -163,8 +180,11 @@ def retrieve_relevant(query: str, limit: int = 4) -> list[dict]:
 
 def propose_from_statement(message: str) -> dict | None:
     """Conservative opt-in suggestion for clear, non-sensitive self-descriptions."""
+    from .productivity import get_settings
+    if not get_settings()['memory_suggestions']:
+        return None
     text = message.strip().rstrip(".!")
-    if len(text) > 300 or SENSITIVE.search(text) or text.lower().startswith(("remember ", "forget ", "update ")):
+    if len(text) > 300 or redact_secrets(text) != text or SENSITIVE.search(text) or text.lower().startswith(("remember ", "forget ", "update ")):
         return None
     patterns = (
         (r"^(?:I prefer|My preference is)\s+(.+)$", "preference"),
@@ -182,6 +202,8 @@ def memory_command(message: str) -> str | None:
     text = message.strip().rstrip(".!")
     remember = re.match(r"^remember(?: that)?\s+(.+)$", text, re.I)
     if remember:
+        if redact_secrets(text) != text:
+            return "Keep API credentials in your private backend configuration. I did not save this memory."
         content = remember.group(1).strip()
         if len(content) > 1000:
             return "That memory is too long. Please keep it under 1,000 characters."
@@ -208,6 +230,8 @@ def memory_command(message: str) -> str | None:
         return "I found more than one matching memory. Please delete the exact one from the Memory page."
     update = re.match(r"^update my (preference|project|goal|workflow) to\s+(.+)$", text, re.I)
     if update:
+        if redact_secrets(text) != text:
+            return "Keep API credentials in your private backend configuration. I did not change this memory."
         category, replacement = update.group(1).lower(), update.group(2).strip()
         candidates = list_memories(category=category)
         if len(candidates) != 1:

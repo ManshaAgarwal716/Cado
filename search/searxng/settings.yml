@@ -1,0 +1,31 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - crossref
+search:
+  formats:
+    - html
+    - json
+  safe_search: 1
+server:
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: POST
+outgoing:
+  request_timeout: 7.0
+  max_request_timeout: 10.0
+  pool_connections: 4
+  retries: 0
+engines:
+  - name: crossref
+    disabled: true
+  - name: cado mwmbl
+    engine: cado_mwmbl
+    shortcut: cmw
+    categories: [general]
+  - name: cado crossref
+    engine: cado_crossref
+    shortcut: ccr
+    categories: [science]
+    timeout: 8.0

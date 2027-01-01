@@ -8,6 +8,7 @@ from app import memory
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CADO_DB_PATH", str(tmp_path / "cado.db"))
+    monkeypatch.setenv("CADO_DISABLE_WORKER", "1")
     with TestClient(app) as test_client:
         yield test_client
 
@@ -115,25 +116,23 @@ def test_database_error_is_safe(client, monkeypatch):
     assert "/secret/example" not in result.text
 
 
-def test_openai_receives_only_selected_memory(monkeypatch):
-    from app import ai
+def test_groq_receives_only_selected_memory(monkeypatch, tmp_path):
+    from app import ai, model_provider
+    from app.db import initialize
+    monkeypatch.setenv('CADO_DB_PATH', str(tmp_path / 'memory-context.db'))
+    initialize()
     captured = {}
 
-    class FakeResponses:
-        async def create(self, **kwargs):
-            captured.update(kwargs)
-            return type("Response", (), {"output_text": "Useful answer"})()
+    class FakeProvider:
+        async def complete(self, messages, **kwargs):
+            captured['messages'] = messages
+            return model_provider.Completion("Useful answer", {})
 
-    class FakeClient:
-        def __init__(self, **_kwargs):
-            self.responses = FakeResponses()
-
-    monkeypatch.setattr(ai.config, "api_key", lambda: "test-key")
-    monkeypatch.setattr(ai, "AsyncOpenAI", FakeClient)
+    monkeypatch.setattr(ai, "active_provider", FakeProvider)
     import asyncio
     result = asyncio.run(ai.generate_reply("Help with Cado", [], [
         {"category": "project", "content": "Cado uses FastAPI"}
     ]))
     assert result == "Useful answer"
-    assert "Cado uses FastAPI" in captured["instructions"]
-    assert "Cado uses FastAPI" not in str(captured["input"])
+    assert "Cado uses FastAPI" in captured["messages"][0]["content"]
+    assert "Cado uses FastAPI" not in captured["messages"][-1]["content"]

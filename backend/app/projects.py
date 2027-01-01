@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from uuid import uuid4
 from .db import connection
-from .workspace import list_files, read_text, redact_secrets
+from .workspace import list_files, read_text, redact_secrets, blocked_component
 
 CONFIG_FILES = ('README.md', 'pyproject.toml', 'requirements.txt', 'package.json', 'Cargo.toml', 'vite.config.ts', 'tsconfig.json')
 
@@ -18,7 +18,7 @@ def register_project(path: str) -> dict:
     root = Path(path).expanduser().resolve()
     if not root.is_dir() or not root.is_relative_to(allowed_root()) or root == allowed_root():
         raise ValueError('Select an existing folder under CADO_PROJECTS_ROOT')
-    if any(part in ('.git', 'node_modules', '.venv') for part in root.parts):
+    if any(blocked_component(part) or part.casefold() == 'application support' for part in root.parts):
         raise ValueError('This folder cannot be registered')
     with connection() as db:
         existing = db.execute('SELECT * FROM projects WHERE path = ?', (str(root),)).fetchone()
@@ -47,7 +47,7 @@ def project_root(project_id: str) -> Path:
     if not item:
         raise LookupError('Project not found')
     root = Path(item['path']).resolve()
-    if not root.is_dir() or not root.is_relative_to(allowed_root()):
+    if str(root) != item['path'] or not root.is_dir() or not root.is_relative_to(allowed_root()) or any(blocked_component(part) or part.casefold() == 'application support' for part in root.parts):
         raise ValueError('Project path is no longer approved')
     return root
 
@@ -109,8 +109,22 @@ def search_project(project_id: str, query: str) -> list[dict]:
 
 
 def _git(root: Path, *args: str) -> str:
-    process = subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, timeout=8,
-                             env={'PATH': os.getenv('PATH', '/usr/bin:/bin'), 'HOME': str(root)}, check=False)
+    # Git otherwise walks toward a parent repository and can modify its index
+    # or history even though the user only authorized a subfolder.
+    metadata = root / '.git'
+    if not metadata.is_dir() or metadata.is_symlink() or (metadata / 'config').is_symlink():
+        raise ValueError('Git operations require a repository rooted at the approved folder')
+    env = {'PATH': os.getenv('PATH', '/usr/bin:/bin'), 'HOME': str(root),
+           'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
+           'GIT_TERMINAL_PROMPT': '0', 'GIT_NO_LAZY_FETCH': '1'}
+    config = subprocess.run(['git', '-C', str(root), 'config', '--local', '--no-includes', '--name-only', '--list'],
+                            capture_output=True, text=True, timeout=8, env=env, check=False)
+    if config.returncode or any(name.casefold().startswith(('filter.', 'include.', 'includeif.', 'core.worktree'))
+                                or name.casefold().endswith('.promisor') for name in config.stdout.splitlines()):
+        raise ValueError('Project Git configuration requires manual review before automated Git operations')
+    process = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+                             '-C', str(root), *args], capture_output=True, text=True, timeout=8,
+                             env=env, check=False)
     if process.returncode:
         raise ValueError('Git repository or command unavailable')
     return process.stdout[:15_000]
@@ -127,7 +141,7 @@ def git_status(project_id: str) -> dict:
 
 
 def git_diff(project_id: str) -> str:
-    return _git(project_root(project_id), 'diff', '--no-ext-diff', '--')
+    return redact_secrets(_git(project_root(project_id), 'diff', '--no-ext-diff', '--no-textconv', '--'))
 
 
 def git_recent(project_id: str) -> str:

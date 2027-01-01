@@ -15,7 +15,10 @@ def list_items(q: str = Query(default="", max_length=100), category: memory.Cate
 
 @router.post("", status_code=201)
 def create_item(data: memory.MemoryInput) -> dict:
-    return memory.create_memory(data)
+    try:
+        return memory.create_memory(data)
+    except ValueError:
+        raise HTTPException(422, "Memory contains a credential or invalid content.") from None
 
 
 class ClearRequest(BaseModel):
@@ -32,9 +35,17 @@ def proposals() -> list[dict]:
     return memory.list_proposals()
 
 
+@router.get('/export')
+def export_items() -> list[dict]:
+    return memory.export_memories()
+
+
 @router.post("/proposals/{proposal_id}/approve", status_code=201)
 def approve(proposal_id: str, data: memory.MemoryInput | None = None) -> dict:
-    result = memory.approve_proposal(proposal_id, data)
+    try:
+        result = memory.approve_proposal(proposal_id, data)
+    except ValueError:
+        raise HTTPException(422, "Memory contains a credential or invalid content.") from None
     if result is None:
         raise HTTPException(404, "Proposal not found")
     return result
@@ -56,7 +67,10 @@ def get_item(memory_id: str) -> dict:
 
 @router.put("/{memory_id}")
 def update_item(memory_id: str, data: memory.MemoryPatch) -> dict:
-    result = memory.update_memory(memory_id, data)
+    try:
+        result = memory.update_memory(memory_id, data)
+    except ValueError:
+        raise HTTPException(422, "Memory contains a credential or invalid content.") from None
     if result is None:
         raise HTTPException(404, "Memory not found")
     return result
